@@ -204,16 +204,32 @@ function titleCaseScore(line) {
   return capped / words.length;
 }
 
+// A duration has to carry a number and a unit. Without this guard, "Cook mode on
+// the Good Food app" reads as a cooking time of "mode on the Good Food app".
+const TIME_VALUE = /\d+\s*(?:mins?|minutes?|hrs?|hours?|secs?|seconds?|days?|h\b|m\b)/i;
+
+function timeAfter(line, label) {
+  const match = line.match(new RegExp(`\\b${label}\\b\\s*[:\\-]?\\s*([^,;.]{2,24})`, 'i'));
+  if (!match) return '';
+  const value = match[1].trim();
+  return TIME_VALUE.test(value) ? value : '';
+}
+
 function extractMeta(line) {
   const out = {};
-  let m = line.match(/\b(?:serves|servings?|yield|makes)\b\s*[:\-]?\s*([\d]+(?:\s*[-–to]+\s*\d+)?[^,.;]{0,18})/i);
-  if (m) out.servings = m[1].trim();
-  m = line.match(/\bprep(?:aration)?(?:\s*time)?\b\s*[:\-]?\s*([^,;.]{2,24})/i);
-  if (m) out.prepTime = m[1].trim();
-  m = line.match(/\b(?:cook|bake|baking|cooking)(?:\s*time)?\b\s*[:\-]?\s*([^,;.]{2,24})/i);
-  if (m) out.cookTime = m[1].trim();
-  m = line.match(/\btotal(?:\s*time)?\b\s*[:\-]?\s*([^,;.]{2,24})/i);
-  if (m && !out.cookTime) out.cookTime = m[1].trim();
+  const yieldMatch = line.match(/\b(?:serves|servings?|yield|makes)\b\s*[:\-]?\s*(\d+(?:\s*[-–to]+\s*\d+)?[^,.;]{0,18})/i);
+  if (yieldMatch && /\d/.test(yieldMatch[1])) out.servings = yieldMatch[1].trim();
+
+  const prep = timeAfter(line, 'prep(?:aration)?(?:\\s*time)?');
+  if (prep) out.prepTime = prep;
+
+  const cook = timeAfter(line, '(?:cook|bake|baking|cooking)(?:\\s*time)?');
+  if (cook) out.cookTime = cook;
+
+  if (!out.cookTime) {
+    const total = timeAfter(line, 'total(?:\\s*time)?');
+    if (total) out.cookTime = total;
+  }
   return out;
 }
 
