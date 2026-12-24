@@ -467,3 +467,21 @@ details.raw > pre {
   .view { max-width: none; padding: 0; }
   .section-head { border-color: #ccc; }
 }
+
+/* ---------- nutrition ---------- */
+
+.macros {
+  display: grid; gap: .5rem;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+}
+.macro {
+  background: var(--bg-raised); border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm); padding: .6rem .5rem; text-align: center;
+}
+.macro-value { display: block; font-size: 1.1rem; font-weight: 650; color: var(--text); }
+.macro-label { display: block; font-size: .76rem; color: var(--text-faint); text-transform: uppercase; letter-spacing: .04em; }
+
+.macro-grid {
+  display: grid; gap: .6rem; padding: 0 .9rem .9rem;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}

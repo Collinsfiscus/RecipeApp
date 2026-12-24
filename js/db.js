@@ -74,6 +74,7 @@ export function blankRecipe() {
     cookTime: '',
     source: '',
     notes: '',
+    nutrition: {},
     favorite: false,
     imageIds: [],
     createdAt: now,
@@ -90,6 +91,11 @@ function normalise(recipe) {
   merged.steps = (merged.steps || []).map((s) => String(s).trim()).filter(Boolean);
   merged.tags = [...new Set((merged.tags || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
   merged.imageIds = (merged.imageIds || []).filter(Boolean);
+  merged.nutrition = Object.fromEntries(
+    Object.entries(merged.nutrition || {})
+      .map(([key, value]) => [key, String(value == null ? '' : value).trim()])
+      .filter(([, value]) => value),
+  );
   merged.favorite = Boolean(merged.favorite);
   merged.searchText = [
     merged.title,

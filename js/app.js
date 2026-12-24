@@ -3,6 +3,7 @@ import { parseRecipeText, parseMany, scaleIngredient } from './parse.js';
 import * as ocr from './ocr.js';
 import { importFromUrl, fetchImage, RELAYS, DEFAULT_RELAY } from './url-import.js';
 import { categorise, sortTags, tidyTags } from './categorise.js';
+import { NUTRIENTS, hasNutrition } from './parse.js';
 
 const view = document.getElementById('view');
 const toastEl = document.getElementById('toast');
@@ -270,7 +271,19 @@ async function renderDetail(id) {
       </ol>
     </section>` : ''}
 
-    ${recipe.notes ? `<section class="section"><div class="section-head"><h2>Notes</h2></div><div class="notes-block">${esc(recipe.notes)}</div></section>` : ''}
+    ${recipe.notes ? `<section class="section">
+      <div class="section-head"><h2>Notes</h2></div>
+      <div class="notes-block">${esc(recipe.notes)}</div>
+    </section>` : ''}
+
+    ${hasNutrition(recipe.nutrition) ? `<section class="section">
+      <div class="section-head">
+        <h2>Nutrition</h2>
+        <div class="spacer"></div>
+        <span class="faint" id="macro-basis">per serving</span>
+      </div>
+      <div class="macros" id="macros"></div>
+    </section>` : ''}
 
     ${images.length > 1 ? `<section class="section"><div class="section-head"><h2>Screenshots</h2></div><div class="photo-strip">${images.map((u) => `<img src="${u}" alt="">`).join('')}</div></section>` : ''}
 
@@ -302,11 +315,26 @@ async function renderDetail(id) {
   }
   drawIngredients();
 
+  const macrosEl = document.getElementById('macros');
+  function drawMacros() {
+    if (!macrosEl) return;
+    macrosEl.innerHTML = NUTRIENTS
+      .filter((n) => (recipe.nutrition || {})[n.key])
+      .map((n) => `<div class="macro">
+        <span class="macro-value">${esc(recipe.nutrition[n.key])}</span>
+        <span class="macro-label">${esc(n.label)}</span>
+      </div>`).join('');
+  }
+  drawMacros();
+
   view.querySelectorAll('.scaler button').forEach((btn) => {
     btn.addEventListener('click', () => {
       factor = Number(btn.dataset.factor);
       view.querySelectorAll('.scaler button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
       drawIngredients();
+      // Macros are per serving, so scaling the batch leaves them unchanged.
+      const basis = document.getElementById('macro-basis');
+      if (basis) basis.textContent = factor === 1 ? 'per serving' : 'per serving (unchanged by scaling)';
     });
   });
 
@@ -457,6 +485,16 @@ async function renderEdit(id) {
         <textarea id="f-notes" style="min-height:90px" placeholder="Swap thighs for drumsticks. Keeps 3 days.">${esc(recipe.notes)}</textarea>
       </div>
 
+      <details class="raw" style="margin-bottom:.9rem" ${hasNutrition(recipe.nutrition) ? 'open' : ''}>
+        <summary>Nutrition per serving ${hasNutrition(recipe.nutrition) ? '' : '<span class="faint">- none found</span>'}</summary>
+        <div class="macro-grid">
+          ${NUTRIENTS.map((n) => `<div class="field" style="margin:0">
+            <label for="f-n-${n.key}">${esc(n.label)}${n.unit ? ` <span class="faint">(${n.unit})</span>` : ''}</label>
+            <input type="text" id="f-n-${n.key}" data-nutrient="${n.key}" value="${esc((recipe.nutrition || {})[n.key] || '')}" inputmode="decimal">
+          </div>`).join('')}
+        </div>
+      </details>
+
       <div class="field">
         <label for="f-source">Source <span class="faint">(optional)</span></label>
         <input id="f-source" type="text" value="${esc(recipe.source)}" placeholder="Screenshot from Instagram, @someone">
@@ -564,6 +602,9 @@ async function renderEdit(id) {
       steps: linesToList(document.getElementById('f-steps').value),
       tags: tidyTags(document.getElementById('f-tags').value.split(',').map((t) => t.trim()).filter(Boolean), 12),
       notes: document.getElementById('f-notes').value.trim(),
+      nutrition: Object.fromEntries([...view.querySelectorAll('[data-nutrient]')]
+        .map((input) => [input.dataset.nutrient, input.value.trim()])
+        .filter(([, value]) => value)),
       source: document.getElementById('f-source').value.trim(),
       imageIds: keptIds,
     });
@@ -673,7 +714,8 @@ async function renderImport() {
         description: recipe.description || '',
         ingredients: recipe.ingredients || [],
         steps: recipe.steps || [],
-        notes: '',
+        notes: recipe.notes || '',
+        nutrition: recipe.nutrition || {},
         servings: recipe.servings || '',
         prepTime: recipe.prepTime || '',
         cookTime: recipe.cookTime || '',
@@ -828,6 +870,7 @@ function handoffToEditor(parsed, blobs, rawText) {
     ingredients: parsed.ingredients || [],
     steps: parsed.steps || [],
     notes: parsed.notes || '',
+    nutrition: parsed.nutrition || {},
     servings: parsed.servings || '',
     prepTime: parsed.prepTime || '',
     cookTime: parsed.cookTime || '',

@@ -1,6 +1,6 @@
 /* Offline shell + Android share-target handling. */
 
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL_CACHE = `shell-${VERSION}`;
 const RUNTIME_CACHE = `runtime-${VERSION}`;
 const SHARED_CACHE = 'shared-media';

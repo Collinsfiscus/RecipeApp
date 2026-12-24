@@ -19,6 +19,11 @@ run downloads the engine (about 5 MB); after that it works offline.
 **By hand.** One ingredient per line, one step per line. End an ingredient line
 with `:` to make it a heading, like `For the sauce:`.
 
+**Macros and notes.** Where a page publishes nutrition information it is kept and
+shown per serving, and the recipe's own notes and tips sections — the "chill the
+dough or the cookies spread flat" kind of advice — are carried across too. Both
+are editable, and both are skipped silently when a page has neither.
+
 Every import opens the editor before anything is saved, so you can fix whatever
 the parser got wrong.
 
@@ -122,6 +127,7 @@ js/db.js               IndexedDB: recipes, images, backup/restore
 js/parse.js            turns loose text into title/ingredients/steps; scaling
 js/ocr.js              image preprocessing and Tesseract
 js/url-import.js       fetch a page and read schema.org/Recipe
+js/categorise.js       files a recipe into a category and labels
 icons/                 app icons
 ```
 

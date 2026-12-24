@@ -245,9 +245,10 @@ const JUNK = /^(?:\d{1,2}:\d{2}|\d{1,3}%|[\d.,]+\s*(?:k|m)?\s*(?:likes?|views?|c
 export function parseRecipeText(text) {
   const result = {
     title: '', description: '', ingredients: [], steps: [], notes: '',
-    servings: '', prepTime: '', cookTime: '', confidence: 'low',
+    servings: '', prepTime: '', cookTime: '', nutrition: {}, confidence: 'low',
   };
   if (!text || !text.trim()) return result;
+  result.nutrition = parseNutritionText(text);
 
   const rawLines = text.split(/\r?\n/);
   const lines = [];
@@ -366,6 +367,74 @@ export function parseRecipeText(text) {
   return result;
 }
 
+// The macros worth keeping, in the order a label reads them.
+export const NUTRIENTS = [
+  { key: 'calories', label: 'Calories', unit: '' },
+  { key: 'protein', label: 'Protein', unit: 'g' },
+  { key: 'carbs', label: 'Carbs', unit: 'g' },
+  { key: 'fat', label: 'Fat', unit: 'g' },
+  { key: 'saturatedFat', label: 'Sat fat', unit: 'g' },
+  { key: 'fiber', label: 'Fibre', unit: 'g' },
+  { key: 'sugar', label: 'Sugar', unit: 'g' },
+  { key: 'sodium', label: 'Sodium', unit: 'mg' },
+  { key: 'servingSize', label: 'Serving', unit: '' },
+];
+
+const NUTRIENT_WORDS = {
+  calories: /\b(?:calories|energy|kcal|cals?)\b/i,
+  protein: /\bprotein\b/i,
+  carbs: /\b(?:carbohydrates?|carbs?|total carbohydrate)\b/i,
+  fat: /\b(?:total fat|fat)\b/i,
+  saturatedFat: /\b(?:saturated(?:\s*fat)?|sat(?:\.|urated)?\s*fat)\b/i,
+  fiber: /\b(?:fibre|fiber|dietary fibre|dietary fiber)\b/i,
+  sugar: /\b(?:sugars?|total sugars?)\b/i,
+  sodium: /\b(?:sodium|salt)\b/i,
+};
+
+/**
+ * Normalise one nutrient value. Sites write "320 kcal", "320", "12 g" and
+ * "12g" interchangeably; store a number plus the unit we expect.
+ */
+export function cleanNutrient(value, unit = '', key = '') {
+  const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  // A serving size is a description ("1 cookie", "2 pancakes"), not a quantity.
+  if (key === 'servingSize') return text.slice(0, 24);
+  const match = text.match(/(\d+(?:[.,]\d+)?)/);
+  if (!match) return text.slice(0, 20);
+  const number = match[1].replace(',', '.').replace(/\.0+$/, '');
+  if (!unit) {
+    // Calories: a bare number reads better than "320 calories".
+    const own = text.match(/\b(kcal|cal|calories)\b/i);
+    return own && /kcal/i.test(own[1]) ? `${number} kcal` : number;
+  }
+  const given = text.match(/\b(mg|g|kg|ml|oz)\b/i);
+  return `${number}${(given ? given[1] : unit).toLowerCase()}`;
+}
+
+/** Read macros out of a block of text, e.g. an OCR'd nutrition label. */
+export function parseNutritionText(text) {
+  const out = {};
+  if (!text) return out;
+  const flat = String(text).replace(/\s+/g, ' ');
+  for (const [key, word] of Object.entries(NUTRIENT_WORDS)) {
+    // "Protein 12g" and "Protein: 12 g" both, but also "12g protein".
+    const after = flat.match(new RegExp(`${word.source}\\s*[:\\-]?\\s*(\\d+(?:[.,]\\d+)?\\s*(?:k?cal|mg|g)?)`, 'i'));
+    const before = flat.match(new RegExp(`(\\d+(?:[.,]\\d+)?\\s*(?:k?cal|mg|g)?)\\s*(?:of\\s*)?${word.source}`, 'i'));
+    const raw = (after && after[1]) || (before && before[1]);
+    if (!raw) continue;
+    const spec = NUTRIENTS.find((n) => n.key === key);
+    const value = cleanNutrient(raw, spec ? spec.unit : '', key);
+    if (value) out[key] = value;
+  }
+  return out;
+}
+
+/** True when there is at least one macro worth displaying. */
+export function hasNutrition(nutrition) {
+  return Boolean(nutrition && Object.values(nutrition).some(Boolean));
+}
+
 function hasUnit(line) {
   return line.toLowerCase().replace(/[(),.]/g, ' ').split(/\s+/).some((t) => UNIT_SET.has(t));
 }
@@ -435,6 +504,7 @@ export function parseMany(texts) {
     servings: parts.map((p) => p.servings).find(Boolean) || '',
     prepTime: parts.map((p) => p.prepTime).find(Boolean) || '',
     cookTime: parts.map((p) => p.cookTime).find(Boolean) || '',
+    nutrition: Object.assign({}, ...parts.map((p) => p.nutrition || {})),
     confidence: combined.confidence,
   };
   return merged.ingredients.length + merged.steps.length >= combined.ingredients.length + combined.steps.length

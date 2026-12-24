@@ -7,7 +7,10 @@
 // A browser cannot fetch another site directly (CORS), so the HTML comes through
 // a relay. The relay sees the address you paste, so it is a setting you control.
 
-import { parseRecipeText, condenseDescription, cleanServings, looksLikeRecipe } from './parse.js';
+import {
+  parseRecipeText, condenseDescription, cleanServings, looksLikeRecipe,
+  parseNutritionText, cleanNutrient, NUTRIENTS,
+} from './parse.js';
 
 export const RELAYS = [
   {
@@ -255,6 +258,87 @@ function readInstructions(value) {
   return out;
 }
 
+// schema.org NutritionInformation -> our own shorter field names.
+const NUTRITION_MAP = {
+  calories: 'calories',
+  proteinContent: 'protein',
+  carbohydrateContent: 'carbs',
+  fatContent: 'fat',
+  saturatedFatContent: 'saturatedFat',
+  fiberContent: 'fiber',
+  sugarContent: 'sugar',
+  sodiumContent: 'sodium',
+  servingSize: 'servingSize',
+};
+
+function readNutrition(node) {
+  const source = node && node.nutrition;
+  if (!source || typeof source !== 'object') return {};
+  const out = {};
+  for (const [from, to] of Object.entries(NUTRITION_MAP)) {
+    const raw = textOf(source[from]);
+    if (!raw) continue;
+    const spec = NUTRIENTS.find((n) => n.key === to);
+    const value = cleanNutrient(raw, spec ? spec.unit : '', to);
+    if (value) out[to] = value;
+  }
+  return out;
+}
+
+// Headings that introduce the advice worth keeping: the "chill the dough or the
+// cookies spread" kind of thing, which is often the difference between the
+// recipe working and not.
+const NOTES_HEADING = /^\s*(?:recipe\s+)?(?:notes?|tips?(?:\s+(?:and|&)\s+tricks)?|chef'?s?\s+(?:notes?|tips?)|cook'?s?\s+(?:notes?|tips?)|expert tips?|make[- ]ahead(?:\s+instructions?)?|storage|how to store|substitutions?|variations?|equipment|before you (?:start|begin))\s*:?\s*$/i;
+const NOTES_STOP = /^\s*(?:comments?|reviews?|related|you may also like|more like this|nutrition(?:\s+information)?|ingredients?|instructions?|method|directions?|rate this|leave a|subscribe|sign ?up|print|share this)\b/i;
+
+/** Pull the notes/tips prose that follows a "Notes" or "Tips" heading. */
+function readNotes(doc) {
+  const headings = [...doc.querySelectorAll('h2,h3,h4,h5,strong,b,dt')];
+  const collected = [];
+  for (const heading of headings) {
+    const text = (heading.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!NOTES_HEADING.test(text)) continue;
+    const label = text.replace(/:?$/, '');
+    const lines = [];
+    // Walk forward through the siblings of whichever block the heading sits in.
+    let node = heading.closest('h2,h3,h4,h5,dt') || heading;
+    let hops = 0;
+    while (lines.length < 8 && hops < 14) {
+      node = node.nextElementSibling;
+      hops += 1;
+      if (!node) break;
+      if (/^H[1-5]$/.test(node.tagName)) break;
+      const chunk = (node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!chunk) continue;
+      if (NOTES_STOP.test(chunk) || NOTES_HEADING.test(chunk)) break;
+      if (chunk.length < 12 || chunk.length > 600) continue;
+      if (node.tagName === 'UL' || node.tagName === 'OL') {
+        [...node.querySelectorAll('li')].slice(0, 6).forEach((li) => {
+          const item = (li.textContent || '').replace(/\s+/g, ' ').trim();
+          if (item.length >= 12 && item.length <= 400) lines.push(item);
+        });
+      } else {
+        lines.push(chunk);
+      }
+    }
+    if (lines.length) collected.push(`${label}:\n${lines.map((l) => `- ${l}`).join('\n')}`);
+    if (collected.length >= 3) break;
+  }
+  return collected.join('\n\n').slice(0, 1200);
+}
+
+/** Nutrition panels are often plain text on the page rather than markup. */
+function readNutritionFromPage(doc) {
+  const candidates = [...doc.querySelectorAll('[class*="nutrition" i], [id*="nutrition" i]')];
+  for (const el of candidates) {
+    const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (text.length < 10 || text.length > 1200) continue;
+    const found = parseNutritionText(text);
+    if (Object.keys(found).length >= 2) return found;
+  }
+  return {};
+}
+
 function readImage(value) {
   if (!value) return '';
   if (typeof value === 'string') return value;
@@ -305,6 +389,8 @@ function fromJsonLd(doc) {
         .filter((t) => t && t.length < 24)
         .slice(0, 6),
       imageUrl: readImage(node.image),
+      nutrition: readNutrition(node),
+      notes: '',
       method: 'structured data',
     };
   }
@@ -329,6 +415,8 @@ function fromMicrodata(doc) {
     cookTime: readDuration(pick('cookTime')[0]) || readDuration(pick('totalTime')[0]),
     tags: [],
     imageUrl: '',
+    nutrition: {},
+    notes: '',
     method: 'page markup',
   };
 }
@@ -365,6 +453,8 @@ function fromReadableText(doc) {
     title: parsed.title || (heading ? heading.textContent.trim() : ''),
     tags: [],
     imageUrl: '',
+    nutrition: {},
+    notes: parsed.notes || '',
     method: 'page text (rough - check it over)',
   };
 }
@@ -407,6 +497,8 @@ export async function importFromUrl(rawUrl, options = {}) {
         ...parsed,
         tags: [],
         imageUrl: '',
+        nutrition: parseNutritionText(html),
+        notes: parsed.notes || '',
         method: 'page text (rough - check it over)',
         source: url,
         title: fallbackTitle || parsed.title || '',
@@ -428,6 +520,11 @@ export async function importFromUrl(rawUrl, options = {}) {
   if (!result) {
     throw new Error(NO_RECIPE_HERE);
   }
+  // Macros and notes live outside the recipe markup as often as not.
+  if (!result.nutrition || !Object.keys(result.nutrition).length) {
+    result.nutrition = readNutritionFromPage(doc);
+  }
+  if (!result.notes) result.notes = readNotes(doc);
   if (!result.imageUrl) result.imageUrl = ogImage(doc);
   // Relative image paths need the page's own origin.
   if (result.imageUrl) {
