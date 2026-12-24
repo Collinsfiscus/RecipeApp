@@ -7,7 +7,7 @@
 // A browser cannot fetch another site directly (CORS), so the HTML comes through
 // a relay. The relay sees the address you paste, so it is a setting you control.
 
-import { parseRecipeText, condenseDescription, cleanServings } from './parse.js';
+import { parseRecipeText, condenseDescription, cleanServings, looksLikeRecipe } from './parse.js';
 
 export const RELAYS = [
   {
@@ -172,6 +172,18 @@ function stripTags(html) {
 
 // Bot-check interstitials: better to say so than to import "Just a moment...".
 const CHALLENGE = /just a moment\.\.\.|performing security verification|checking your browser|enable javascript and cookies to continue|attention required!\s*\|\s*cloudflare|access denied|are you a robot/i;
+
+// "Page Not Found" pages usually return 200 through a relay, so the status code
+// alone will not catch them. Matched against the title and <h1> only, anchored,
+// so a recipe that merely mentions one of these words is unaffected.
+const NOT_FOUND = /^\s*(?:404\b|error\s*404|page not found|not found|page unavailable|page doesn'?t exist|this page (?:doesn'?t|does not) exist|nothing found|no results found|we can'?t find|sorry,? (?:we )?(?:can'?t|could not|couldn'?t) find|oops[!,.\s-]+(?:that|this|the)? ?page)/i;
+
+function looksLikeErrorPage(title, heading) {
+  return NOT_FOUND.test(String(title || '').trim()) || NOT_FOUND.test(String(heading || '').trim());
+}
+
+const NO_RECIPE_HERE = 'No recipe found on that page. Check the address, or take a screenshot of the page instead.';
+const PAGE_MISSING = 'That page could not be found — the link looks broken or the recipe has moved.';
 
 const JINA_TITLE = /^Title:\s*(.+)$/im;
 const RECIPE_START = /^\s*#*\s*(ingredients|you'?ll need|what you'?ll need)\s*:?\s*$/i;
@@ -385,8 +397,9 @@ export async function importFromUrl(rawUrl, options = {}) {
   // A text-only relay hands back prose rather than markup; parse it like a screenshot.
   if (!/<html|<body|<div|<script/i.test(html.slice(0, 4000))) {
     const heading = html.match(JINA_TITLE);
+    if (heading && looksLikeErrorPage(heading[1], '')) throw new Error(PAGE_MISSING);
     const parsed = parseRecipeText(stripMarkdown(trimToRecipe(html)));
-    if (parsed.ingredients.length || parsed.steps.length) {
+    if (looksLikeRecipe(parsed)) {
       const fallbackTitle = heading
         ? heading[1].replace(/\s+[|\u2013\u2014-]\s+[^|\u2013\u2014-]{0,40}$/, '').replace(/\s+recipe$/i, '').trim()
         : '';
@@ -399,13 +412,21 @@ export async function importFromUrl(rawUrl, options = {}) {
         title: fallbackTitle || parsed.title || '',
       };
     }
-    throw new Error('No recipe found on that page. Try a screenshot of it instead.');
+    throw new Error(NO_RECIPE_HERE);
   }
 
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  const result = fromJsonLd(doc) || fromMicrodata(doc) || fromReadableText(doc);
+  const h1 = doc.querySelector('h1');
+
+  // Structured data is authoritative; only fall back to interpreting the page
+  // when there is none, and refuse outright if the page announces it is an error.
+  const result = fromJsonLd(doc) || fromMicrodata(doc) || (() => {
+    if (looksLikeErrorPage(doc.title, h1 ? h1.textContent : '')) throw new Error(PAGE_MISSING);
+    const guess = fromReadableText(doc);
+    return guess && looksLikeRecipe(guess) ? guess : null;
+  })();
   if (!result) {
-    throw new Error('No recipe found on that page. Try a screenshot of it instead.');
+    throw new Error(NO_RECIPE_HERE);
   }
   if (!result.imageUrl) result.imageUrl = ogImage(doc);
   // Relative image paths need the page's own origin.

@@ -350,6 +350,31 @@ export function parseRecipeText(text) {
   return result;
 }
 
+function hasUnit(line) {
+  return line.toLowerCase().replace(/[(),.]/g, ' ').split(/\s+/).some((t) => UNIT_SET.has(t));
+}
+
+/**
+ * Does this parse actually look like a recipe, or did we just shred a page that
+ * never had one? Structured data is trusted on sight; this is the gate for text
+ * we had to interpret, so that a 404 page, a category listing or an author bio
+ * is refused instead of being saved as a recipe.
+ *
+ * The test is proportional rather than absolute: real ingredient lists are mostly
+ * measured, and real methods are mostly instructions.
+ */
+export function looksLikeRecipe(parsed) {
+  const ingredients = (parsed.ingredients || []).filter((line) => !/:$/.test(line));
+  const steps = parsed.steps || [];
+  if (ingredients.length < 3 || steps.length < 2) return false;
+
+  const measured = ingredients.filter((line) => LEADING_QTY.test(line) || hasUnit(line)).length;
+  if (measured < 2 || measured / ingredients.length < 0.4) return false;
+
+  const instructions = steps.filter((step) => looksLikeStep(step)).length;
+  return instructions >= 2 && instructions / steps.length >= 0.4;
+}
+
 function dedupe(list) {
   const seen = new Set();
   const out = [];
