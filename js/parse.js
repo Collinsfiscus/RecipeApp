@@ -376,7 +376,9 @@ export const NUTRIENTS = [
   { key: 'saturatedFat', label: 'Sat fat', unit: 'g' },
   { key: 'fiber', label: 'Fibre', unit: 'g' },
   { key: 'sugar', label: 'Sugar', unit: 'g' },
-  { key: 'sodium', label: 'Sodium', unit: 'mg' },
+  // Sodium is published in mg by some sites and g by others, and plenty give a
+  // bare number. Guessing turns 1.1 g of salt into 1.1 mg, so we never do.
+  { key: 'sodium', label: 'Sodium', unit: 'mg', neverAssumeUnit: true },
   { key: 'servingSize', label: 'Serving', unit: '' },
 ];
 
@@ -408,8 +410,14 @@ export function cleanNutrient(value, unit = '', key = '') {
     const own = text.match(/\b(kcal|cal|calories)\b/i);
     return own && /kcal/i.test(own[1]) ? `${number} kcal` : number;
   }
-  const given = text.match(/\b(mg|g|kg|ml|oz)\b/i);
-  return `${number}${(given ? given[1] : unit).toLowerCase()}`;
+  // The unit may be joined to the number ("480mg"), where \b would not match;
+  // mg/kg are listed before g so the longer unit wins.
+  const given = text.match(/\d\s*(mg|kg|ml|oz|g)\b/i);
+  if (given) return `${number}${given[1].toLowerCase()}`;
+  const spec = NUTRIENTS.find((n) => n.key === key);
+  // No unit in the source and none safe to assume: report the bare number.
+  if (spec && spec.neverAssumeUnit) return number;
+  return `${number}${unit.toLowerCase()}`;
 }
 
 /** Read macros out of a block of text, e.g. an OCR'd nutrition label. */
