@@ -7,7 +7,7 @@
 // A browser cannot fetch another site directly (CORS), so the HTML comes through
 // a relay. The relay sees the address you paste, so it is a setting you control.
 
-import { parseRecipeText } from './parse.js';
+import { parseRecipeText, condenseDescription, cleanServings } from './parse.js';
 
 export const RELAYS = [
   {
@@ -121,6 +121,23 @@ export function readDuration(value) {
   if (h) parts.push(`${h} hr`);
   if (m) parts.push(`${m} min`);
   return parts.join(' ') || '';
+}
+
+/**
+ * recipeYield is often an array like ["48", "48 cookies"], which reads as
+ * "48 48 cookies" once joined. Take one value and reduce it to the count.
+ */
+export function cleanYield(value) {
+  let text = '';
+  if (Array.isArray(value)) {
+    const parts = value.map((v) => textOf(v)).filter(Boolean);
+    // Prefer the plainest entry; they usually say the same thing.
+    text = parts.sort((a, b) => a.length - b.length)[0] || '';
+  } else {
+    text = textOf(value);
+  }
+  if (!text) return '';
+  return cleanServings(text);
 }
 
 function textOf(value) {
@@ -264,10 +281,10 @@ function fromJsonLd(doc) {
     if (!ingredients.length && !steps.length) continue;
     return {
       title: textOf(node.name),
-      description: textOf(node.description).slice(0, 400),
+      description: condenseDescription(textOf(node.description), textOf(node.name)),
       ingredients,
       steps,
-      servings: textOf(node.recipeYield),
+      servings: cleanYield(node.recipeYield),
       prepTime: readDuration(node.prepTime),
       cookTime: readDuration(node.cookTime) || readDuration(node.totalTime),
       tags: [node.recipeCategory, node.recipeCuisine, node.keywords]
@@ -292,10 +309,10 @@ function fromMicrodata(doc) {
   if (!ingredients.length && !steps.length) return null;
   return {
     title: (pick('name')[0] || '').trim(),
-    description: (pick('description')[0] || '').slice(0, 400),
+    description: condenseDescription(pick('description')[0] || '', pick('name')[0] || ''),
     ingredients,
     steps: steps.length === 1 ? readInstructions(steps[0]) : steps,
-    servings: pick('recipeYield')[0] || '',
+    servings: cleanYield(pick('recipeYield')[0] || ''),
     prepTime: readDuration(pick('prepTime')[0]),
     cookTime: readDuration(pick('cookTime')[0]) || readDuration(pick('totalTime')[0]),
     tags: [],

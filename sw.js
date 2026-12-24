@@ -1,6 +1,6 @@
 /* Offline shell + Android share-target handling. */
 
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL_CACHE = `shell-${VERSION}`;
 const RUNTIME_CACHE = `runtime-${VERSION}`;
 const SHARED_CACHE = 'shared-media';
@@ -15,6 +15,7 @@ const SHELL = [
   './js/parse.js',
   './js/ocr.js',
   './js/url-import.js',
+  './js/categorise.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',

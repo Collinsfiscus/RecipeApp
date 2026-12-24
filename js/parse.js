@@ -119,6 +119,46 @@ export function scaleIngredient(line, factor) {
   return line.replace(match[0], (match[0].startsWith(' ') ? ' ' : '') + replacement);
 }
 
+// Filler that pads out a recipe blurb without saying anything about the food.
+// Cut where the sentence stops naming the food and starts making a claim about
+// it. "and"/"with" are deliberately absent: they usually join adjectives
+// ("Rich and fudgy"), so cutting there would throw away the useful words.
+const BLURB_TAIL = /\s+(?:are|is|was|were|that|which|who|will|can|you|your|we|i|they|it|this|these|my|our|comes?|makes?|tastes?|bakes?|takes?|needs?|requires?|happens?)\b.*$/i;
+const BLURB_LEAD = /^(?:these|this|that|those|our|my|the|a|an)\s+/i;
+
+/**
+ * Recipe sites write a sentence of marketing. Keep the words that describe the
+ * food and drop the rest: "Rich and fudgy chocolate crinkle cookies are as fun to
+ * make as they are delicious..." -> "Rich and fudgy chocolate crinkle cookies".
+ */
+export function condenseDescription(text, title = '') {
+  const first = String(text || '').split(/(?<=[.!?])\s+/)[0] || '';
+  let phrase = first.replace(/\s+/g, ' ').trim();
+  if (!phrase) return '';
+  phrase = phrase.replace(BLURB_LEAD, '');
+  // Cut at the first clause boundary, then at the sentence's own verb.
+  phrase = phrase.split(/\s*[,;:]\s*|\s+[\u2013\u2014]\s+|\s+-\s+/)[0];
+  phrase = phrase.replace(BLURB_TAIL, '').replace(/[.!?]+$/, '').trim();
+
+  let words = phrase.split(/\s+/).filter(Boolean);
+  if (words.length > 8) words = words.slice(0, 8);
+  const flatten = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+  if (words.length < 2) return '';
+  const out = words.join(' ');
+  // A phrase that only repeats the title adds nothing.
+  if (flatten(out) === flatten(title)) return '';
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+/** "Serves 48", "48 cookies", "4-6 servings" -> just the count. */
+export function cleanServings(value) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const deduped = text.replace(/^(\d+)\s+\1\b/, '$1');
+  const number = deduped.match(/\d+(?:\s*(?:-|\u2013|to)\s*\d+)?/);
+  return number ? number[0].replace(/\s+/g, '') : deduped.slice(0, 24);
+}
+
 function cleanLine(line) {
   return line
     .replace(/\u00a0/g, ' ')
@@ -303,6 +343,8 @@ export function parseRecipeText(text) {
   if (noteLines.length) result.notes = [result.notes, ...noteLines].filter(Boolean).join('\n');
 
   result.title = result.title.replace(/^recipe:\s*/i, '').replace(/\s*recipe$/i, '').trim();
+  result.description = condenseDescription(result.description, result.title);
+  result.servings = cleanServings(result.servings);
   result.ingredients = dedupe(result.ingredients);
   result.steps = mergeWrappedSteps(result.steps);
   return result;

@@ -2,6 +2,7 @@ import * as db from './db.js';
 import { parseRecipeText, parseMany, scaleIngredient } from './parse.js';
 import * as ocr from './ocr.js';
 import { importFromUrl, fetchImage, RELAYS, DEFAULT_RELAY } from './url-import.js';
+import { categorise, sortTags, tidyTags } from './categorise.js';
 
 const view = document.getElementById('view');
 const toastEl = document.getElementById('toast');
@@ -104,7 +105,7 @@ const listState = { query: '', tag: '', favouritesOnly: false };
 
 async function renderList() {
   const recipes = await db.allRecipes();
-  const tags = [...new Set(recipes.flatMap((r) => r.tags || []))].sort();
+  const tags = sortTags([...new Set(recipes.flatMap((r) => r.tags || []))]);
 
   const filtered = recipes.filter((r) => {
     if (listState.favouritesOnly && !r.favorite) return false;
@@ -446,8 +447,9 @@ async function renderEdit(id) {
       </div>
 
       <div class="field">
-        <label for="f-tags">Tags <span class="hint">comma separated</span></label>
-        <input id="f-tags" type="text" value="${esc(recipe.tags.join(', '))}" placeholder="dinner, chicken, quick">
+        <label for="f-tags">Categories &amp; tags <span class="hint">comma separated</span></label>
+        <input id="f-tags" type="text" value="${esc(recipe.tags.join(', '))}" placeholder="desserts, cookies, holiday">
+        <div class="row" id="suggested" style="margin-top:.35rem"></div>
       </div>
 
       <div class="field">
@@ -491,6 +493,42 @@ async function renderEdit(id) {
   const removed = new Set();
   const added = newBlobs.slice();
 
+  // Suggested categories, recalculated as the title and ingredients are typed.
+  const tagsInput = document.getElementById('f-tags');
+  const suggestedEl = document.getElementById('suggested');
+  const currentTags = () => tagsInput.value.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+
+  function drawSuggestions() {
+    const draft = {
+      title: document.getElementById('f-title').value,
+      description: document.getElementById('f-desc').value,
+      ingredients: linesToList(document.getElementById('f-ingredients').value),
+      steps: linesToList(document.getElementById('f-steps').value),
+      notes: document.getElementById('f-notes').value,
+      servings: document.getElementById('f-servings').value,
+      prepTime: document.getElementById('f-prep').value,
+      cookTime: document.getElementById('f-cook').value,
+    };
+    const have = currentTags();
+    const suggestions = tidyTags(categorise(draft).tags).filter((t) => !have.includes(t));
+    suggestedEl.innerHTML = suggestions.length
+      ? `<span class="faint" style="margin-right:.2rem">Suggested:</span>${
+        suggestions.map((t) => `<button type="button" class="chip" data-add="${esc(t)}">+ ${esc(t)}</button>`).join('')}`
+      : '';
+    suggestedEl.querySelectorAll('[data-add]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const next = [...currentTags(), chip.dataset.add];
+        tagsInput.value = tidyTags(next, 12).join(', ');
+        drawSuggestions();
+      });
+    });
+  }
+  drawSuggestions();
+  tagsInput.addEventListener('input', debounce(drawSuggestions, 400));
+  ['f-title', 'f-ingredients', 'f-steps'].forEach((id) => {
+    document.getElementById(id).addEventListener('input', debounce(drawSuggestions, 600));
+  });
+
   view.querySelectorAll('[data-remove]').forEach((btn) => {
     btn.addEventListener('click', () => {
       removed.add(btn.dataset.remove);
@@ -524,7 +562,7 @@ async function renderEdit(id) {
       cookTime: document.getElementById('f-cook').value.trim(),
       ingredients: linesToList(document.getElementById('f-ingredients').value),
       steps: linesToList(document.getElementById('f-steps').value),
-      tags: document.getElementById('f-tags').value.split(',').map((t) => t.trim()).filter(Boolean),
+      tags: tidyTags(document.getElementById('f-tags').value.split(',').map((t) => t.trim()).filter(Boolean), 12),
       notes: document.getElementById('f-notes').value.trim(),
       source: document.getElementById('f-source').value.trim(),
       imageIds: keptIds,
@@ -639,7 +677,7 @@ async function renderImport() {
         servings: recipe.servings || '',
         prepTime: recipe.prepTime || '',
         cookTime: recipe.cookTime || '',
-        tags: recipe.tags || [],
+        tags: tidyTags([...(recipe.tags || []), ...categorise(recipe).tags]),
         source: recipe.source,
         _pendingBlobs: blobs,
         _rawText: recipe.method.startsWith('page text')
@@ -784,6 +822,7 @@ async function renderImport() {
 
 function handoffToEditor(parsed, blobs, rawText) {
   draftFromImport = {
+    tags: tidyTags(categorise(parsed).tags),
     title: parsed.title || '',
     description: parsed.description || '',
     ingredients: parsed.ingredients || [],
